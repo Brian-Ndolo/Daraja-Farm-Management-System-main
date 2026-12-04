@@ -1,37 +1,58 @@
 <?php
 session_start();
 $con=mysqli_connect("localhost","root","","fms");
+if ($con->connect_error) {
+    die("Connection failed: " . $con->connect_error);
+}
+
 if(isset($_POST['usersub'])){
-	$email=$_POST['email'];
-	$password=$_POST['password2'];
-	$query="select * from userreg where email='$email' and password='$password';";
-	$result=mysqli_query($con,$query);
-	if(mysqli_num_rows($result)==1)
-	{
-		while($row=mysqli_fetch_array($result,MYSQLI_ASSOC)){
-      $_SESSION['username'] = $row['fname']." ".$row['lname'];
+    $email = trim($_POST['email']);
+    $password = $_POST['password2'];
+
+    if(empty($email) || empty($password)){
+        echo("<script>alert('Please provide both email and password!');
+              window.location.href = 'index.php';</script>");
+        exit();
     }
-		header("Location:admin-panel.php");
-	}
-  else {
-    echo("<script>alert('Invalid Username or Password. Try Again!');
-          window.location.href = 'index1.php';</script>");
-    // header("Location:error.php");
-  }
-		
+
+    $stmt = $con->prepare("SELECT fname, lname, password FROM userreg WHERE email = ? LIMIT 1");
+    $stmt->bind_param("s", $email);
+    $stmt->execute();
+    $result = $stmt->get_result();
+
+    if($result && $row = $result->fetch_assoc()){
+        if(password_verify($password, $row['password']) || $password === $row['password']){
+            $_SESSION['username'] = $row['fname'] . " " . $row['lname'];
+            $_SESSION['fname'] = $row['fname'];
+            $_SESSION['lname'] = $row['lname'];
+            $stmt->close();
+            header("Location:admin-panel.php");
+            exit();
+        }
+    }
+    $stmt->close();
+    echo("<script>alert('Invalid Email or Password!');
+          window.location.href = 'index.php';</script>");
 }
 
+if(isset($_POST['emp_sub'])){
+    $emp = trim($_POST['username']);
+    $emppassword = $_POST['password'];
+    $empemail = trim($_POST['email']);
+    $empFees = floatval($_POST['docFees']);
 
-if(isset($_POST['emp_sub']))
-{
-	$emp=$_POST['username'];
-  $emppassword=$_POST['password'];
-  $empemail=$_POST['email'];
-  $empFees=$_POST['docFees'];
-	$query="insert into emptb(username,password,email,salary)values('$emp','$emppassword','$empemail','$empFees')";
-	$result=mysqli_query($con,$query);
-	if($result)
-		header("Location:addemp.php");
+    if(!empty($emp) && !empty($empemail) && $empFees > 0){
+        $stmt = $con->prepare("INSERT INTO emptb (username, password, email, salary) VALUES (?, ?, ?, ?)");
+        $stmt->bind_param("sssd", $emp, $emppassword, $empemail, $empFees);
+        $result = $stmt->execute();
+        $stmt->close();
+        if($result){
+            header("Location:addemp.php");
+            exit();
+        }
+    }
+    header("Location:addemp.php");
 }
 
+$con->close();
 ?>
