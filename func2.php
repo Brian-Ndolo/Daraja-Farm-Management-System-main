@@ -1,46 +1,63 @@
 <?php
 session_start();
 $con=mysqli_connect("localhost","root","","fms");
-if(isset($_POST['usersub1'])){
-	$fname=$_POST['fname'];
-  $lname=$_POST['lname'];
-  $gender=$_POST['gender'];
-  $email=$_POST['email'];
-  $contact=$_POST['contact'];
-	$password=$_POST['password'];
-  $cpassword=$_POST['cpassword'];
-  if($password==$cpassword){
-  	$query="insert into userreg(fname,lname,gender,email,contact,password,cpassword) values ('$fname','$lname','$gender','$email','$contact','$password','$cpassword');";
-    $result=mysqli_query($con,$query);
-    if($result){
-        $_SESSION['username'] = $_POST['fname']." ".$_POST['lname'];
-        $_SESSION['fname'] = $_POST['fname'];
-        $_SESSION['lname'] = $_POST['lname'];
-        $_SESSION['gender'] = $_POST['gender'];
-        $_SESSION['contact'] = $_POST['contact'];
-        $_SESSION['email'] = $_POST['email'];
-        header("Location:index1.php");
-    } 
+if ($con->connect_error) {
+    die("Connection failed: " . $con->connect_error);
+}
 
-    $query1 = "select * from userreg;";
-    $result1 = mysqli_query($con,$query1);
-    if($result1){
-      $_SESSION['pid'] = $row['pid'];
+if(isset($_POST['usersub1'])){
+    $fname = trim($_POST['fname']);
+    $lname = trim($_POST['lname']);
+    $gender = trim($_POST['gender']);
+    $email = trim($_POST['email']);
+    $contact = trim($_POST['contact']);
+    $password = $_POST['password'];
+    $cpassword = $_POST['cpassword'];
+
+    if(empty($fname) || empty($lname) || empty($email) || empty($contact) || empty($password)){
+        header("Location:error1.php");
+        exit();
     }
 
-  }
-  else{
+    if($password !== $cpassword){
+        header("Location:error1.php");
+        exit();
+    }
+
+    $stmt = $con->prepare("INSERT INTO userreg (fname, lname, gender, email, contact, password, cpassword) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    $hashedPassword = password_hash($password, PASSWORD_DEFAULT);
+    $stmt->bind_param("sssssss", $fname, $lname, $gender, $email, $contact, $hashedPassword, $hashedPassword);
+    $result = $stmt->execute();
+
+    if($result){
+        $_SESSION['username'] = $fname . " " . $lname;
+        $_SESSION['fname'] = $fname;
+        $_SESSION['lname'] = $lname;
+        $_SESSION['gender'] = $gender;
+        $_SESSION['contact'] = $contact;
+        $_SESSION['email'] = $email;
+        $stmt->close();
+        header("Location:index1.php");
+        exit();
+    }
+    $stmt->close();
     header("Location:error1.php");
-  }
 }
 
-if(isset($_POST['emp_sub']))
-{
-	$name=$_POST['name'];
-	$query="insert into emptb(name)values('$name')";
-	$result=mysqli_query($con,$query);
-	if($result)
-		header("Location:addemp.php");
+if(isset($_POST['emp_sub'])){
+    $name = trim($_POST['name']);
+    if(!empty($name)){
+        $stmt = $con->prepare("INSERT INTO emptb (name) VALUES (?)");
+        $stmt->bind_param("s", $name);
+        $result = $stmt->execute();
+        $stmt->close();
+        if($result){
+            header("Location:addemp.php");
+            exit();
+        }
+    }
+    header("Location:error1.php");
 }
 
+$con->close();
 ?>

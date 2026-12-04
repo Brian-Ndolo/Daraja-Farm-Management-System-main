@@ -1,16 +1,20 @@
 <?php
-session_start(); // Start session once at the beginning
-
-// Set default admin values to bypass login checks
-$_SESSION['username'] = 'admin';
-$_SESSION['is_admin'] = 1;
-$username = 'admin';
+session_start();
 
 // Database connection
 $conn = new mysqli("localhost", "root", "", "fms");
 if ($conn->connect_error) {
     die("Connection failed: " . $conn->connect_error);
 }
+
+// Authentication check - redirect if not logged in as admin
+if (!isset($_SESSION['is_admin']) || $_SESSION['is_admin'] != 1 || !isset($_SESSION['username'])) {
+    header("Location: login1.php");
+    exit();
+}
+
+$username = $_SESSION['username'];
+
 // Initialize variables
 $responseMessage = '';
 $editProduct = null;

@@ -5,7 +5,7 @@
 
 ## Overview
 
-FreshMarket is an advanced **Farm Management System** that connects farmers directly with consumers. It enables users to browse and purchase **fresh** fruits and vegetables online, offering convenient payment methods, including **M-Pesa integration** via the Daraja API and **Cash on Delivery**.
+FreshMarket is an advanced **Farm Management System** that connects farmers directly with consumers. It enables users to browse and purchase **fresh** fruits and vegetables online with **M-Pesa integration** via the Daraja API.
 
 ## Features
 
@@ -13,8 +13,7 @@ FreshMarket is an advanced **Farm Management System** that connects farmers dire
 - **Product Catalog** - Categorized display of fruits, vegetables, and organic produce
 - **Shopping Cart** - Add, remove, and update product quantities
 - **Secure Payment Options**
-  - **M-Pesa integration** via Daraja API
-  - **Cash on Delivery**
+  - **M-Pesa integration** via Daraja API STK Push
 - **Order Management**
   - Order tracking for customers
   - **Admin panel** for order processing and status updates
@@ -114,7 +113,7 @@ If credentials have ever been committed to a public repository, revoke and regen
 1. Browse products by category
 2. Add items to cart
 3. Proceed to checkout
-4. Choose payment method (**M-Pesa** or **Cash on Delivery**)
+4. Complete M-Pesa checkout via STK Push
 5. Complete order
 6. Track order status
 

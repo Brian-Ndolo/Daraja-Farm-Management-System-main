@@ -163,7 +163,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['cod_submit'])) {
     $name = trim($_POST['customer_name']);
     $phone = trim($_POST['customer_phone']);
     $address = trim($_POST['delivery_address']);
-    $notes = trim($_POST['order_notes']);
+    $notes = trim($_POST['order_notes']) ?: 'No additional notes';
     $amount = $_POST['amount'];
     $userId = isset($_SESSION['user_id']) ? $_SESSION['user_id'] : null;
     

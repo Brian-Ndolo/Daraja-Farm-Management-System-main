@@ -63,10 +63,16 @@ define('CONSUMER_KEY', getenv('MPESA_CONSUMER_KEY') ?: '');
 define('CONSUMER_SECRET', getenv('MPESA_CONSUMER_SECRET') ?: '');
 define('SHORTCODE', getenv('MPESA_SHORTCODE') ?: '');
 define('PASSKEY', getenv('MPESA_PASSKEY') ?: '');
-define('CALLBACK_URL', getenv('MPESA_CALLBACK_URL') ?: '');
+// Callback URL will be set dynamically per order
+define('MPESA_CALLBACK_BASE_URL', getenv('MPESA_CALLBACK_URL') ?: '');
 define('MPESA_ENV', getenv('MPESA_ENV') ?: 'sandbox');
 define('OAUTH_URL', 'https://sandbox.safaricom.co.ke/oauth/v1/generate?grant_type=client_credentials');
 define('STK_PUSH_URL', 'https://sandbox.safaricom.co.ke/mpesa/stkpush/v1/processrequest');
+
+// Function to build dynamic callback URL with order ID
+function getCallbackUrl($orderId) {
+    return MPESA_CALLBACK_BASE_URL . '?order_id=' . $orderId;
+}
 
 // Get Access Token Function
 function getAccessToken() {
@@ -83,7 +89,7 @@ function getAccessToken() {
 }
 
 // STK Push Function
-function sendStkPush($phone, $amount, $accountRef = 'GroceryPayment') {
+function sendStkPush($phone, $amount, $accountRef, $callbackUrl) {
     $timestamp = date('YmdHis');
     $password = base64_encode(SHORTCODE . PASSKEY . $timestamp);
     $accessToken = getAccessToken();
@@ -102,7 +108,7 @@ function sendStkPush($phone, $amount, $accountRef = 'GroceryPayment') {
         'PartyA' => $phone,
         'PartyB' => SHORTCODE,
         'PhoneNumber' => $phone,
-        'CallBackURL' => CALLBACK_URL,
+        'CallBackURL' => $callbackUrl,
         'AccountReference' => $accountRef,
         'TransactionDesc' => 'Grocery Payment'
     ];
@@ -135,6 +141,7 @@ $responseMessage = '';
 if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['payment_submit'])) {
     $phoneNumber = trim($_POST['phone']);
     $amount = $_POST['amount'];
+    $userId = isset($_SESSION['user_id']) ? $_SESSION['user_id'] : null;
 
     // Convert 07XXXXXXXX to 2547XXXXXXXX format
     if (preg_match('/^07[0-9]{8}$/', $phoneNumber)) {
@@ -147,13 +154,117 @@ if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['payment_submit'])) {
     } elseif ($amount <= 0) {
         $responseMessage = "<p style='color: red;'>Amount must be greater than zero.</p>";
     } else {
-        // Call STK Push
-        $response = sendStkPush($phoneNumber, $amount);
-        
-        if ($response['http_code'] == 200 && $response['response']['ResponseCode'] == '0') {
-            $responseMessage = "<p style='color: green;'>STK Push sent successfully! Check your phone.</p>";
+        // Validate cart is not empty
+        if (empty($_SESSION['cart'])) {
+            $responseMessage = "<p style='color: red;'>Your cart is empty. Please add items to your cart before checking out.</p>";
         } else {
-            $responseMessage = "<p style='color: red;'>Failed to send STK Push. Try again.</p>";
+            $username = isset($_SESSION['username']) ? $_SESSION['username'] : 'Guest';
+            $orderDate = date('Y-m-d H:i:s');
+            $orderStatus = 'Pending';
+            $paymentMethod = 'M-Pesa';
+            $paymentStatus = 'Pending';
+
+            // Calculate total from cart FIRST - this is the authoritative amount
+            $cartTotal = 0;
+            $orderItems = [];
+            foreach ($_SESSION['cart'] as $productId => $item) {
+                $quantity = $item['quantity'];
+                $price = $item['price'];
+                $subtotal = $price * $quantity;
+                $cartTotal += $subtotal;
+
+                $orderItems[] = [
+                    'product_id' => $productId,
+                    'product_name' => $item['name'],
+                    'price' => $price,
+                    'quantity' => $quantity,
+                    'subtotal' => $subtotal
+                ];
+            }
+
+            // Use cart total as the authoritative amount
+            $amount = $cartTotal;
+
+            // Begin transaction for order creation and stock deduction
+            $conn->begin_transaction();
+
+            try {
+                // Create order with correct calculated amount
+                $deliveryAddress = 'Delivery address to be confirmed';
+                $stmt = $conn->prepare("INSERT INTO grocery_orders (user_id, customer_name, phone, delivery_address, amount, order_date, order_status, payment_method, payment_status, mpesa_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')");
+                $stmt->bind_param("isssdssss", $userId, $username, $phoneNumber, $deliveryAddress, $amount, $orderDate, $orderStatus, $paymentMethod, $paymentStatus);
+
+                if (!$stmt->execute()) {
+                    throw new Exception("Failed to create order: " . $conn->error);
+                }
+                $orderId = $conn->insert_id;
+                $stmt->close();
+
+                // Insert order items
+                foreach ($orderItems as $item) {
+                    $stmt = $conn->prepare("INSERT INTO grocery_order_items (order_id, product_id, product_name, price, quantity, subtotal) VALUES (?, ?, ?, ?, ?, ?)");
+                    $stmt->bind_param("iisdid", $orderId, $item['product_id'], $item['product_name'], $item['price'], $item['quantity'], $item['subtotal']);
+                    $stmt->execute();
+                    $stmt->close();
+                }
+
+                // Deduct stock from grocery_products table and record movements
+                foreach ($orderItems as $item) {
+                    // Get current stock BEFORE deducting
+                    $itemStockStmt = $conn->prepare("SELECT stock_quantity FROM grocery_products WHERE id = ?");
+                    $itemStockStmt->bind_param("i", $item['product_id']);
+                    $itemStockStmt->execute();
+                    $stockResult = $itemStockStmt->get_result();
+                    $currentStock = $stockResult->fetch_assoc()['stock_quantity'];
+                    $itemStockStmt->close();
+
+                    // Calculate before/after values
+                    $quantityAfter = $currentStock - $item['quantity'];
+                    $quantityBefore = $quantityAfter + $item['quantity'];
+
+                    // Record stock movement with correct values
+                    $stmt = $conn->prepare("INSERT INTO stock_movements (product_id, product_table, movement_type, quantity, quantity_before, quantity_after, related_order_id, mpesa_status, created_at) VALUES (?, 'grocery_products', 'sold', ?, ?, ?, ?, 'pending', NOW())");
+                    $stmt->bind_param("iiiii", $item['product_id'], $item['quantity'], $quantityBefore, $quantityAfter, $orderId);
+                    $stmt->execute();
+                    $stmt->close();
+
+                    // Deduct stock from grocery_products table
+                    $stmt = $conn->prepare("UPDATE grocery_products SET stock_quantity = stock_quantity - ? WHERE id = ?");
+                    $stmt->bind_param("ii", $item['quantity'], $item['product_id']);
+                    $stmt->execute();
+                    $stmt->close();
+                }
+
+                // Build dynamic callback URL with order ID
+                $callbackUrl = getCallbackUrl($orderId);
+
+                // Prepare STK Push
+                $response = sendStkPush($phoneNumber, $amount, 'GroceryOrder' . $orderId, $callbackUrl);
+
+                if ($response['http_code'] == 200 && $response['response']['ResponseCode'] == '0') {
+                    $checkoutRequestId = $response['response']['CheckoutRequestID'];
+
+                    // Update order with M-Pesa details
+                    $merchantRequestId = $response['response']['MerchantRequestID'] ?? null;
+                    $stmt = $conn->prepare("UPDATE grocery_orders SET checkout_request_id = ?, merchant_request_id = ?, mpesa_status = 'pending', mpesa_amount = ? WHERE id = ?");
+                    $stmt->bind_param("ssdi", $checkoutRequestId, $merchantRequestId, $amount, $orderId);
+                    $stmt->execute();
+                    $stmt->close();
+
+                    $conn->commit();
+
+                    // Clear cart after successful order creation
+                    unset($_SESSION['cart']);
+
+                    $responseMessage = "<p style='color: green;'>Order #$orderId created. STK Push sent! Check your phone.</p>";
+                } else {
+                    $conn->rollback();
+                    $responseMessage = "<p style='color: red;'>Failed to send STK Push. Order not created.</p>";
+                }
+            } catch (Exception $e) {
+                $conn->rollback();
+                $responseMessage = "<p style='color: red;'>Error: " . $e->getMessage() . "</p>";
+            }
         }
     }
 }
@@ -163,7 +274,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['cod_submit'])) {
     $name = trim($_POST['customer_name']);
     $phone = trim($_POST['customer_phone']);
     $address = trim($_POST['delivery_address']);
-    $notes = trim($_POST['order_notes']);
+    $notes = trim($_POST['order_notes']) ?: 'No additional notes';
     $amount = $_POST['amount'];
     $userId = isset($_SESSION['user_id']) ? $_SESSION['user_id'] : null;
     
